@@ -1,0 +1,87 @@
+name: Drift Monitor — scheduled check + auto-retrain
+
+on:
+  workflow_dispatch:         # manual trigger for testing
+  schedule:
+    - cron: "0 6 * * *"     # daily at 06:00 UTC
+
+env:
+  DAGSHUB_USERNAME: ${{ secrets.DAGSHUB_USERNAME }}
+  DAGSHUB_REPO_NAME: ${{ secrets.DAGSHUB_REPO_NAME }}
+  DAGSHUB_USER_TOKEN: ${{ secrets.DAGSHUB_USER_TOKEN }}
+
+jobs:
+  drift-check:
+    runs-on: ubuntu-latest
+    outputs:
+      drift: ${{ steps.check.outputs.drift }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Configure DVC remote and pull processed data
+        run: |
+          dvc remote add -d dagshub https://dagshub.com/$DAGSHUB_USERNAME/$DAGSHUB_REPO_NAME.dvc
+          dvc remote modify dagshub --local auth basic
+          dvc remote modify dagshub --local user $DAGSHUB_USERNAME
+          dvc remote modify dagshub --local password $DAGSHUB_USER_TOKEN
+          dvc pull data/processed/ --run-cache || true
+
+      - name: Run drift monitor
+        id: check
+        run: |
+          set +e
+          python src/monitor.py
+          EXIT=$?
+          set -e
+          if [ $EXIT -eq 2 ]; then
+            echo "drift=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "drift=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload drift report
+        uses: actions/upload-artifact@v4
+        with:
+          name: drift-report
+          path: |
+            reports/drift/drift_report.html
+            reports/drift_result.json
+          retention-days: 14
+
+      - name: Summary
+        run: |
+          DRIFT="${{ steps.check.outputs.drift }}"
+          if [ "$DRIFT" = "true" ]; then
+            echo "### Drift detected — retraining triggered" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "### No drift — pipeline stable" >> $GITHUB_STEP_SUMMARY
+          fi
+
+  trigger-retrain:
+    needs: drift-check
+    if: needs.drift-check.outputs.drift == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Dispatch retrain pipeline
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            await github.rest.repos.createDispatchEvent({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              event_type: 'retrain',
+              client_payload: { triggered_by: 'drift-monitor' }
+            });
+            console.log('Retrain dispatch sent');

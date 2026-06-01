@@ -1,0 +1,55 @@
+stages:
+  ingest:
+    cmd: python src/ingest.py
+    deps:
+      - src/ingest.py
+      - params.yaml
+    params:
+      - data.location
+      - data.timezone
+      - data.lookback_days
+    outs:
+      - data/raw/weather.parquet
+
+  featurize:
+    cmd: python src/features.py
+    deps:
+      - src/features.py
+      - data/raw/weather.parquet
+      - params.yaml
+    params:
+      - features
+      - data.val_split_days
+      - data.test_split_days
+    outs:
+      - data/processed/train.parquet
+      - data/processed/val.parquet
+      - data/processed/test.parquet
+
+  train:
+    cmd: python src/train.py
+    deps:
+      - src/train.py
+      - src/features.py
+      - data/processed/train.parquet
+      - data/processed/val.parquet
+      - params.yaml
+    params:
+      - train
+      - features.target_col
+    outs:
+      - models/candidate/model.pkl
+
+  evaluate:
+    cmd: python src/evaluate.py
+    deps:
+      - src/evaluate.py
+      - models/candidate/model.pkl
+      - data/processed/test.parquet
+      - params.yaml
+    params:
+      - evaluate
+      - features.target_col
+    metrics:
+      - reports/metrics.json:
+          cache: false

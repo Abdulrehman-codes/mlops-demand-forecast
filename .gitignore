@@ -1,0 +1,58 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+.Python
+env/
+venv/
+.venv/
+*.pyc
+
+# DVC — track .dvc files, NOT the data itself
+/data/raw/
+/data/processed/
+/data/*.csv
+/data/*.parquet
+!data/.gitkeep
+
+# MLflow
+mlruns/
+mlartifacts/
+
+# Reports (generated at runtime)
+reports/
+
+# Models (served from registry)
+models/
+
+# Env / secrets
+.env
+.env.*
+*.pem
+*.key
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# pytest / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# Docker
+.dockerignore

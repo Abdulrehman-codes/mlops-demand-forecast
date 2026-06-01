@@ -1,0 +1,39 @@
+data:
+  location: "52.52,13.41"          # Berlin lat,lon — Open-Meteo uses lat,lon
+  timezone: "Europe/Berlin"
+  lookback_days: 365               # how many days of history to pull
+  val_split_days: 30               # last N days held out for evaluation
+  test_split_days: 14              # final holdout for promotion gate
+
+features:
+  target_col: demand_mw
+  drop_cols: ["time"]
+  cyclical_cols:
+    hour: 24
+    day_of_week: 7
+    month: 12
+
+train:
+  model: lightgbm
+  n_estimators: 400
+  learning_rate: 0.05
+  max_depth: 6
+  num_leaves: 63
+  min_child_samples: 20
+  subsample: 0.8
+  colsample_bytree: 0.8
+  reg_alpha: 0.1
+  reg_lambda: 0.1
+  random_state: 42
+
+evaluate:
+  metric: rmse                     # primary promotion metric
+  improvement_threshold: 0.01     # candidate must beat prod by >=1%
+  fallback_to_first: true          # promote first model with no prior production
+
+monitor:
+  drift_threshold: 0.15            # PSI/JS divergence above this triggers retrain
+  performance_degradation: 0.10   # RMSE increase by >10% triggers retrain
+  reference_window_days: 30
+  current_window_days: 7
+  report_dir: reports/drift

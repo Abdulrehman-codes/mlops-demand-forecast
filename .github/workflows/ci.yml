@@ -1,0 +1,35 @@
+name: CI — lint + tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Lint with flake8
+        run: flake8 src/ tests/ dashboard/ --max-line-length=100
+
+      - name: Check formatting with black
+        run: black --check src/ tests/ dashboard/
+
+      - name: Check import order with isort
+        run: isort --check-only src/ tests/ dashboard/
+
+      - name: Run tests
+        run: pytest tests/ -v --tb=short --cov=src --cov-report=term-missing

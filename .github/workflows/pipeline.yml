@@ -1,0 +1,170 @@
+name: ML Pipeline — ingest → train → evaluate → deploy
+
+on:
+  workflow_dispatch:       # manual trigger
+  schedule:
+    - cron: "0 3 * * 1"   # every Monday at 03:00 UTC
+  repository_dispatch:
+    types: [retrain]       # triggered by monitor.yml on drift
+
+env:
+  DAGSHUB_USERNAME: ${{ secrets.DAGSHUB_USERNAME }}
+  DAGSHUB_REPO_NAME: ${{ secrets.DAGSHUB_REPO_NAME }}
+  DAGSHUB_USER_TOKEN: ${{ secrets.DAGSHUB_USER_TOKEN }}
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    outputs:
+      data_sha: ${{ steps.sha.outputs.sha }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Configure DVC remote (DagsHub)
+        run: |
+          dvc remote add -d dagshub https://dagshub.com/$DAGSHUB_USERNAME/$DAGSHUB_REPO_NAME.dvc
+          dvc remote modify dagshub --local auth basic
+          dvc remote modify dagshub --local user $DAGSHUB_USERNAME
+          dvc remote modify dagshub --local password $DAGSHUB_USER_TOKEN
+
+      - name: Pull existing DVC cache
+        run: dvc pull --run-cache || true
+
+      - name: Ingest fresh data
+        run: python src/ingest.py
+
+      - name: DVC add + push
+        run: |
+          dvc add data/raw/weather.parquet
+          git config user.email "ci@github-actions"
+          git config user.name "GitHub Actions"
+          git add data/raw/weather.parquet.dvc .gitignore
+          git diff --cached --quiet || git commit -m "ci: update data/raw/weather.parquet [skip ci]"
+          dvc push
+
+      - name: Compute data SHA
+        id: sha
+        run: echo "sha=$(sha256sum data/raw/weather.parquet | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload raw data artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: raw-data
+          path: data/raw/weather.parquet
+          retention-days: 1
+
+  featurize-train:
+    needs: ingest
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Download raw data
+        uses: actions/download-artifact@v4
+        with:
+          name: raw-data
+          path: data/raw/
+
+      - name: Featurize
+        run: python src/features.py
+
+      - name: Train + register candidate
+        run: python src/train.py
+
+      - name: Upload processed data + candidate model
+        uses: actions/upload-artifact@v4
+        with:
+          name: processed-and-model
+          path: |
+            data/processed/
+            models/candidate/
+            reports/train_run_id.txt
+          retention-days: 1
+
+  evaluate:
+    needs: featurize-train
+    runs-on: ubuntu-latest
+    outputs:
+      promoted: ${{ steps.gate.outputs.promoted }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Download processed data + model
+        uses: actions/download-artifact@v4
+        with:
+          name: processed-and-model
+          path: .
+
+      - name: Run promotion gate
+        id: gate
+        run: |
+          set +e
+          python src/evaluate.py
+          EXIT=$?
+          set -e
+          if [ $EXIT -eq 0 ]; then
+            echo "promoted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "promoted=false" >> "$GITHUB_OUTPUT"
+          fi
+          exit $EXIT
+        continue-on-error: true
+
+      - name: Upload metrics
+        uses: actions/upload-artifact@v4
+        with:
+          name: metrics
+          path: reports/metrics.json
+          retention-days: 7
+
+  deploy:
+    needs: evaluate
+    if: needs.evaluate.outputs.promoted == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Trigger Render deploy
+        run: |
+          curl -s -X POST \
+            "https://api.render.com/v1/services/${{ secrets.RENDER_SERVICE_ID }}/deploys" \
+            -H "Authorization: Bearer ${{ secrets.RENDER_API_KEY }}" \
+            -H "Content-Type: application/json" \
+            -d '{"clearCache": false}' \
+            | jq .
+
+      - name: Summary
+        run: |
+          echo "### Deployment triggered" >> $GITHUB_STEP_SUMMARY
+          echo "New Production model has been promoted and Render deploy triggered." >> $GITHUB_STEP_SUMMARY

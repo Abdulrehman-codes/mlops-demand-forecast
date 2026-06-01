@@ -1,0 +1,7 @@
+# DVC ignores these paths when hashing
+**/.git
+**/.hg
+**/.svn
+**/venv
+**/.venv
+**/__pycache__

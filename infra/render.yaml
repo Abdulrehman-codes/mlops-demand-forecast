@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: demand-forecast-api
+    runtime: docker
+    dockerfilePath: ./infra/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DAGSHUB_USERNAME
+        sync: false          # set this secret in Render dashboard
+      - key: DAGSHUB_REPO_NAME
+        sync: false
+      - key: DAGSHUB_USER_TOKEN
+        sync: false
+      - key: LOG_FILE
+        value: /tmp/predictions.jsonl
